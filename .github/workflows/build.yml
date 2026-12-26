@@ -53,18 +53,18 @@ jobs:
           rm -f "$THEOS"/sdks/iPhoneOS*.sdk/usr/include/c++/v1/module.modulemap
           ls -la "$THEOS/sdks"
 
-      - name: Cache ONNX Runtime iOS Static XCFramework
+      - name: Cache ONNX Runtime iOS Shared XCFramework
         id: cache-ort
         uses: actions/cache@v4
         with:
           path: ThirdParty/onnxruntime
-          key: ort-ios-static-${{ env.ORT_VERSION }}
+          key: ort-ios-shared-${{ env.ORT_VERSION }}
 
-      - name: Download & Prepare ONNX Runtime iOS (arm64)
+      - name: Download & Prepare ONNX Runtime iOS Shared Framework (arm64)
         if: steps.cache-ort.outputs.cache-hit != 'true'
         run: |
-          mkdir -p ThirdParty/onnxruntime/include ThirdParty/onnxruntime/lib /tmp/ort
-          curl -fSL "https://github.com/csukuangfj/onnxruntime-libs/releases/download/v${ORT_VERSION}/onnxruntime-ios-static-xcframework-${ORT_VERSION}.xcframework.zip" \
+          mkdir -p ThirdParty/onnxruntime/include ThirdParty/onnxruntime/Frameworks /tmp/ort
+          curl -fSL "https://github.com/csukuangfj/onnxruntime-libs/releases/download/v${ORT_VERSION}/onnxruntime-ios-shared-xcframework-${ORT_VERSION}.xcframework.zip" \
             -o /tmp/ort/ort.zip
           unzip -q /tmp/ort/ort.zip -d /tmp/ort/extracted
 
@@ -72,20 +72,18 @@ jobs:
           echo "Found ios-arm64 dir: $ARM64_DIR"
           ls -la "$ARM64_DIR"
 
-          # Locate static library binary
-          LIB_FILE=$(find "$ARM64_DIR" -maxdepth 3 -type f \( -name "onnxruntime" -o -name "libonnxruntime.a" \) | head -n 1)
-          echo "Found static lib: $LIB_FILE"
-          cp "$LIB_FILE" ThirdParty/onnxruntime/lib/libonnxruntime.a
+          FW_DIR=$(find "$ARM64_DIR" -maxdepth 2 -type d -name "onnxruntime.framework" | head -n 1)
+          echo "Found framework: $FW_DIR"
+          cp -R "$FW_DIR" ThirdParty/onnxruntime/Frameworks/onnxruntime.framework
 
-          # Locate headers
-          HDR_DIR=$(find "$ARM64_DIR" -type d -name "Headers" | head -n 1)
+          HDR_DIR=$(find ThirdParty/onnxruntime/Frameworks/onnxruntime.framework -type d -name "Headers" | head -n 1)
           if [ -z "$HDR_DIR" ]; then
             HDR_DIR=$(find /tmp/ort/extracted -type f -name "onnxruntime_c_api.h" -exec dirname {} \; | head -n 1)
           fi
           echo "Found headers dir: $HDR_DIR"
           cp -r "$HDR_DIR"/* ThirdParty/onnxruntime/include/
           rm -rf /tmp/ort
-          ls -la ThirdParty/onnxruntime/include ThirdParty/onnxruntime/lib
+          ls -la ThirdParty/onnxruntime/include ThirdParty/onnxruntime/Frameworks/onnxruntime.framework
 
       - name: Build StemSplit with Theos
         run: |
@@ -98,6 +96,9 @@ jobs:
           rm -rf Payload StemSplit.tipa
           mkdir -p Payload
           cp -r "$APP_DIR" Payload/StemSplit.app
+          mkdir -p Payload/StemSplit.app/Frameworks
+          cp -R ThirdParty/onnxruntime/Frameworks/onnxruntime.framework Payload/StemSplit.app/Frameworks/
+          ldid -S Payload/StemSplit.app/Frameworks/onnxruntime.framework/onnxruntime
           ldid -Sentitlements.plist Payload/StemSplit.app/StemSplit
           zip -qr StemSplit.tipa Payload
           ls -lh StemSplit.tipa

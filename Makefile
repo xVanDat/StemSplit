@@ -25,7 +25,7 @@ StemSplit_CCFLAGS = -std=c++17 -fobjc-arc -O3 -IThirdParty/onnxruntime/include -
 ADDITIONAL_CFLAGS = -fno-modules
 ADDITIONAL_OBJCFLAGS = -fno-modules
 ADDITIONAL_OBJCCFLAGS = -fno-modules -fno-cxx-modules
-StemSplit_LDFLAGS = -LThirdParty/onnxruntime/lib -lonnxruntime -lc++ -ObjC
+StemSplit_LDFLAGS = -FThirdParty/onnxruntime/Frameworks -framework onnxruntime -Wl,-rpath,@executable_path/Frameworks -lc++ -ObjC
 StemSplit_CODESIGN_FLAGS = -Sentitlements.plist
 
 include $(THEOS_MAKE_PATH)/application.mk
