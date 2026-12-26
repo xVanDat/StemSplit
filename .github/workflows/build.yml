@@ -1,0 +1,115 @@
+name: Build StemSplit (.tipa)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-tipa:
+    runs-on: ubuntu-22.04
+    env:
+      THEOS: /opt/theos
+      ORT_VERSION: "1.32.0"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl unzip zip git make perl fakeroot libtinfo5 libxml2 xz-utils ca-certificates
+
+      - name: Install Theos, Linux iOS Toolchain & SDK
+        run: |
+          sudo mkdir -p "$THEOS"
+          sudo chown -R "$USER:$USER" "$THEOS"
+          git clone --depth=1 --recursive https://github.com/theos/theos.git "$THEOS"
+
+          # Linux x86_64 iOS Toolchain
+          mkdir -p "$THEOS/toolchain/linux/iphone"
+          TOOLCHAIN_URL=$(curl -fsSL https://api.github.com/repos/CRKatri/llvm-project/releases/latest \
+            | grep -oE 'https://[^"]+iOSToolchain-x86_64\.tar\.xz' | head -n 1 || true)
+          if [ -z "$TOOLCHAIN_URL" ]; then
+            TOOLCHAIN_URL="https://github.com/sbingner/llvm-project/releases/latest/download/linux-ios-arm64e-clang-toolchain.tar.lzma"
+          fi
+          echo "Downloading toolchain from: $TOOLCHAIN_URL"
+          curl -fSL "$TOOLCHAIN_URL" -o /tmp/toolchain.archive
+          tar -xf /tmp/toolchain.archive -C "$THEOS/toolchain/linux/iphone" --strip-components=1 || \
+            tar -xf /tmp/toolchain.archive -C "$THEOS/toolchain/linux/iphone"
+          rm -f /tmp/toolchain.archive
+
+          # Ensure ldid is available
+          if ! command -v ldid >/dev/null 2>&1; then
+            curl -fSL https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64 -o /tmp/ldid
+            chmod +x /tmp/ldid
+            sudo mv /tmp/ldid /usr/local/bin/ldid
+          fi
+
+          # iOS SDK (iPhoneOS15.6 / 16.5 from theos/sdks)
+          mkdir -p "$THEOS/sdks"
+          curl -fSL https://github.com/theos/sdks/archive/refs/heads/master.zip -o /tmp/sdks.zip
+          unzip -q /tmp/sdks.zip -d /tmp/sdks_extract
+          cp -r /tmp/sdks_extract/sdks-master/iPhoneOS16.5.sdk "$THEOS/sdks/" 2>/dev/null || \
+            cp -r /tmp/sdks_extract/sdks-master/iPhoneOS15.*.sdk "$THEOS/sdks/" 2>/dev/null || \
+            cp -r /tmp/sdks_extract/sdks-master/iPhoneOS*.sdk "$THEOS/sdks/"
+          rm -rf /tmp/sdks.zip /tmp/sdks_extract
+          ls -la "$THEOS/sdks"
+
+      - name: Cache ONNX Runtime iOS Static XCFramework
+        id: cache-ort
+        uses: actions/cache@v4
+        with:
+          path: ThirdParty/onnxruntime
+          key: ort-ios-static-${{ env.ORT_VERSION }}
+
+      - name: Download & Prepare ONNX Runtime iOS (arm64)
+        if: steps.cache-ort.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ThirdParty/onnxruntime/include ThirdParty/onnxruntime/lib /tmp/ort
+          curl -fSL "https://github.com/csukuangfj/onnxruntime-libs/releases/download/v${ORT_VERSION}/onnxruntime-ios-static-xcframework-${ORT_VERSION}.xcframework.zip" \
+            -o /tmp/ort/ort.zip
+          unzip -q /tmp/ort/ort.zip -d /tmp/ort/extracted
+
+          ARM64_DIR=$(find /tmp/ort/extracted -type d -name "ios-arm64" | head -n 1)
+          echo "Found ios-arm64 dir: $ARM64_DIR"
+          ls -la "$ARM64_DIR"
+
+          # Locate static library binary
+          LIB_FILE=$(find "$ARM64_DIR" -maxdepth 3 -type f \( -name "onnxruntime" -o -name "libonnxruntime.a" \) | head -n 1)
+          echo "Found static lib: $LIB_FILE"
+          cp "$LIB_FILE" ThirdParty/onnxruntime/lib/libonnxruntime.a
+
+          # Locate headers
+          HDR_DIR=$(find "$ARM64_DIR" -type d -name "Headers" | head -n 1)
+          if [ -z "$HDR_DIR" ]; then
+            HDR_DIR=$(find /tmp/ort/extracted -type f -name "onnxruntime_c_api.h" -exec dirname {} \; | head -n 1)
+          fi
+          echo "Found headers dir: $HDR_DIR"
+          cp -r "$HDR_DIR"/* ThirdParty/onnxruntime/include/
+          rm -rf /tmp/ort
+          ls -la ThirdParty/onnxruntime/include ThirdParty/onnxruntime/lib
+
+      - name: Build StemSplit with Theos
+        run: |
+          make FINALPACKAGE=1
+
+      - name: Package & Sign StemSplit.tipa (TrollStore)
+        run: |
+          APP_DIR=$(find .theos/obj -maxdepth 3 -type d -name "StemSplit.app" | head -n 1)
+          echo "Built app bundle: $APP_DIR"
+          rm -rf Payload StemSplit.tipa
+          mkdir -p Payload
+          cp -r "$APP_DIR" Payload/StemSplit.app
+          ldid -Sentitlements.plist Payload/StemSplit.app/StemSplit
+          zip -qr StemSplit.tipa Payload
+          ls -lh StemSplit.tipa
+
+      - name: Upload StemSplit.tipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StemSplit-tipa
+          path: StemSplit.tipa
+          retention-days: 30
