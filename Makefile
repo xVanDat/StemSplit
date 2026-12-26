@@ -20,8 +20,8 @@ StemSplit_FILES = \
 	Sources/UI/ModelManagerViewController.m
 
 StemSplit_FRAMEWORKS = UIKit Foundation AVFoundation Accelerate CoreML UniformTypeIdentifiers AudioToolbox
-StemSplit_CFLAGS = -fobjc-arc -O3 -IThirdParty/onnxruntime/include -ISources
-StemSplit_CCFLAGS = -std=c++17 -fobjc-arc -O3 -IThirdParty/onnxruntime/include -ISources
+StemSplit_CFLAGS = -fobjc-arc -fno-modules -O3 -IThirdParty/onnxruntime/include -ISources
+StemSplit_CCFLAGS = -std=c++17 -fobjc-arc -fno-modules -O3 -IThirdParty/onnxruntime/include -ISources
 StemSplit_LDFLAGS = -LThirdParty/onnxruntime/lib -lonnxruntime -lc++ -ObjC
 StemSplit_CODESIGN_FLAGS = -Sentitlements.plist
 
