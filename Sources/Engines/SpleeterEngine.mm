@@ -143,8 +143,25 @@ static bool runSpleeterSession(const OrtApi *api,
 
     OrtMemoryInfo *memInfo = NULL;
     OrtAllocator *allocator = NULL;
-    api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &memInfo);
-    api->GetAllocatorWithDefaultOptions(&allocator);
+    OrtStatus *memSt = api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &memInfo);
+    if (memSt) {
+        if (error) *error = [ORTContext errorFromOrtStatus:memSt api:api];
+        else api->ReleaseStatus(memSt);
+        [ort releaseSession:vocalSession];
+        [ort releaseSession:accSession];
+        [[NSFileManager defaultManager] removeItemAtURL:tempInURL error:nil];
+        return NO;
+    }
+    OrtStatus *allocSt = api->GetAllocatorWithDefaultOptions(&allocator);
+    if (allocSt) {
+        if (error) *error = [ORTContext errorFromOrtStatus:allocSt api:api];
+        else api->ReleaseStatus(allocSt);
+        api->ReleaseMemoryInfo(memInfo);
+        [ort releaseSession:vocalSession];
+        [ort releaseSession:accSession];
+        [[NSFileManager defaultManager] removeItemAtURL:tempInURL error:nil];
+        return NO;
+    }
 
     AVAudioFile *vocalFile = [AudioFileHelper createOutputWAVAtURL:vocalURL error:error];
     AVAudioFile *instFile  = [AudioFileHelper createOutputWAVAtURL:instURL error:error];
