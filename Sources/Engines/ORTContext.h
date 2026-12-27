@@ -4,7 +4,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /// Shared ONNX Runtime C API environment and session helper with CoreML Metal GPU acceleration
-/// and automatic CPU fallback, optimized for iPhone 7 Plus (A10, 3GB RAM, iOS 15).
+/// (tries MLProgram -> NeuralNetwork -> Default CoreML -> CPU) and diagnostics.
 @interface ORTContext : NSObject
 
 + (instancetype)sharedContext;
@@ -15,8 +15,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// When YES (default), attaches CoreML Execution Provider targeting Metal GPU (CPUAndGPU).
 @property (nonatomic, assign) BOOL useCoreMLGPU;
 
-/// Human-readable backend used by the most recently created session ("Metal GPU" or "CPU").
+/// Human-readable backend used by the most recently created session ("Metal GPU (MLProgram)", "Metal GPU (NN)", or "CPU").
 @property (nonatomic, readonly) NSString *lastBackendName;
+
+/// If CoreML was enabled but fell back to CPU, contains the exact ONNX Runtime error reason.
+@property (nonatomic, readonly, nullable) NSString *lastFallbackReason;
 
 - (nullable OrtSession *)createSessionWithModelPath:(NSString *)modelPath
                                               error:(NSError * _Nullable * _Nullable)error;

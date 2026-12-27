@@ -191,6 +191,7 @@
     self.statusLabel.text = @"";
     self.statusLabel.textColor = [UIColor colorWithWhite:0.72 alpha:1.0];
     self.statusLabel.font = [UIFont systemFontOfSize:13];
+    self.statusLabel.numberOfLines = 0;
     self.statusLabel.hidden = YES;
 
     [self embedStack:@[engTitle, self.engineSegment, gpuRow, self.modelStatusLabel, self.separateButton, self.progressView, self.statusLabel]
@@ -460,8 +461,15 @@
             dispatch_async(dispatch_get_main_queue(), ^{
                 NSTimeInterval elapsed = [[NSDate date] timeIntervalSinceDate:startTime];
                 self.progressView.progress = progress;
-                self.statusLabel.text = [NSString stringWithFormat:@"%@ (%.0f%% • %.0fs)",
-                                         statusText, progress * 100.0f, elapsed];
+                NSString *fallback = [ORTContext sharedContext].lastFallbackReason;
+                if (fallback.length > 0) {
+                    NSString *shortReason = (fallback.length > 120) ? [fallback substringToIndex:120] : fallback;
+                    self.statusLabel.text = [NSString stringWithFormat:@"%@ (%.0f%% • %.0fs)\nGPU fallback: %@",
+                                             statusText, progress * 100.0f, elapsed, shortReason];
+                } else {
+                    self.statusLabel.text = [NSString stringWithFormat:@"%@ (%.0f%% • %.0fs)",
+                                             statusText, progress * 100.0f, elapsed];
+                }
             });
         } cancelFlag:&self->_cancelSeparation error:&err];
 

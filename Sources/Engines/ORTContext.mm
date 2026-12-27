@@ -6,6 +6,7 @@ static NSString *const kPrefUseCoreMLGPU = @"StemSplit.UseCoreMLGPU";
 @property (nonatomic, assign) const OrtApi *api;
 @property (nonatomic, assign) OrtEnv *env;
 @property (nonatomic, copy) NSString *lastBackendName;
+@property (nonatomic, copy, nullable) NSString *lastFallbackReason;
 @end
 
 @implementation ORTContext
@@ -24,6 +25,7 @@ static NSString *const kPrefUseCoreMLGPU = @"StemSplit.UseCoreMLGPU";
     if (self) {
         _api = OrtGetApiBase()->GetApi(ORT_API_VERSION);
         _lastBackendName = @"CPU";
+        _lastFallbackReason = nil;
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
         if ([ud objectForKey:kPrefUseCoreMLGPU] == nil) {
             _useCoreMLGPU = YES;
@@ -53,10 +55,10 @@ static NSString *const kPrefUseCoreMLGPU = @"StemSplit.UseCoreMLGPU";
     }
 }
 
-- (NSString *)coreMLCacheDirectory {
+- (NSString *)coreMLCacheDirectoryWithSubdir:(NSString *)subdir {
     NSArray *paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
     NSString *base = paths.firstObject ?: NSTemporaryDirectory();
-    NSString *dir = [base stringByAppendingPathComponent:@"StemSplitModels/CoreMLCache"];
+    NSString *dir = [[base stringByAppendingPathComponent:@"StemSplitModels/CoreMLCache"] stringByAppendingPathComponent:subdir];
     [[NSFileManager defaultManager] createDirectoryAtPath:dir
                               withIntermediateDirectories:YES
                                                attributes:nil
@@ -78,8 +80,9 @@ static NSString *const kPrefUseCoreMLGPU = @"StemSplit.UseCoreMLGPU";
                            userInfo:@{NSLocalizedDescriptionKey: desc}];
 }
 
+/// coreMLMode: 0 = CPU only, 1 = MLProgram (CPUAndGPU), 2 = NeuralNetwork (CPUAndGPU), 3 = CoreML default (no options)
 - (nullable OrtSession *)createSessionInternal:(NSString *)modelPath
-                                  enableCoreML:(BOOL)enableCoreML
+                                    coreMLMode:(int)coreMLMode
                                          error:(NSError * _Nullable * _Nullable)error {
     OrtSessionOptions *opts = NULL;
     OrtStatus *status = _api->CreateSessionOptions(&opts);
@@ -100,34 +103,37 @@ static NSString *const kPrefUseCoreMLGPU = @"StemSplit.UseCoreMLGPU";
     status = _api->SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_ALL);
     if (status) _api->ReleaseStatus(status);
 
-    // Enable CPU memory arena & memory pattern for 2-3x faster CPU ops
-    // (Sessions are released immediately after each song to keep RAM clean on 3GB devices)
     status = _api->EnableCpuMemArena(opts);
     if (status) _api->ReleaseStatus(status);
 
     status = _api->EnableMemPattern(opts);
     if (status) _api->ReleaseStatus(status);
 
-    BOOL coreMLAttached = NO;
-    if (enableCoreML) {
-        NSString *cacheDir = [self coreMLCacheDirectory];
-        const char *keys[] = {
-            "ModelFormat",
-            "MLComputeUnits",
-            "EnableOnSubgraphs",
-            "ModelCacheDirectory"
-        };
-        const char *values[] = {
-            "NeuralNetwork",
-            "CPUAndGPU",
-            "1",
-            [cacheDir fileSystemRepresentation]
-        };
-        OrtStatus *epStatus = _api->SessionOptionsAppendExecutionProvider(opts, "CoreML", keys, values, 4);
-        if (epStatus) {
-            _api->ReleaseStatus(epStatus);
+    NSString *backendLabel = @"CPU";
+    if (coreMLMode > 0) {
+        OrtStatus *epStatus = NULL;
+        if (coreMLMode == 1) {
+            NSString *cacheDir = [self coreMLCacheDirectoryWithSubdir:@"mlprogram"];
+            const char *keys[]   = {"ModelFormat", "MLComputeUnits", "ModelCacheDirectory"};
+            const char *values[] = {"MLProgram",   "CPUAndGPU",      [cacheDir fileSystemRepresentation]};
+            epStatus = _api->SessionOptionsAppendExecutionProvider(opts, "CoreML", keys, values, 3);
+            backendLabel = @"Metal GPU (MLProgram)";
+        } else if (coreMLMode == 2) {
+            NSString *cacheDir = [self coreMLCacheDirectoryWithSubdir:@"nn"];
+            const char *keys[]   = {"ModelFormat",   "MLComputeUnits", "ModelCacheDirectory"};
+            const char *values[] = {"NeuralNetwork", "CPUAndGPU",      [cacheDir fileSystemRepresentation]};
+            epStatus = _api->SessionOptionsAppendExecutionProvider(opts, "CoreML", keys, values, 3);
+            backendLabel = @"Metal GPU (NN)";
         } else {
-            coreMLAttached = YES;
+            epStatus = _api->SessionOptionsAppendExecutionProvider(opts, "CoreML", NULL, NULL, 0);
+            backendLabel = @"Metal GPU";
+        }
+
+        if (epStatus) {
+            NSError *epErr = [ORTContext errorFromOrtStatus:epStatus api:_api];
+            _api->ReleaseSessionOptions(opts);
+            if (error) *error = epErr;
+            return NULL;
         }
     }
 
@@ -141,7 +147,7 @@ static NSString *const kPrefUseCoreMLGPU = @"StemSplit.UseCoreMLGPU";
         return NULL;
     }
 
-    self.lastBackendName = coreMLAttached ? @"Metal GPU" : @"CPU";
+    self.lastBackendName = backendLabel;
     return session;
 }
 
@@ -156,16 +162,26 @@ static NSString *const kPrefUseCoreMLGPU = @"StemSplit.UseCoreMLGPU";
         return NULL;
     }
 
+    self.lastFallbackReason = nil;
+
     if (self.useCoreMLGPU) {
-        NSError *gpuErr = nil;
-        OrtSession *gpuSession = [self createSessionInternal:modelPath enableCoreML:YES error:&gpuErr];
-        if (gpuSession) {
-            return gpuSession;
+        NSMutableArray<NSString *> *reasons = [NSMutableArray array];
+        const int modes[3] = {1, 2, 3};
+        for (int i = 0; i < 3; ++i) {
+            NSError *gpuErr = nil;
+            OrtSession *gpuSession = [self createSessionInternal:modelPath coreMLMode:modes[i] error:&gpuErr];
+            if (gpuSession) {
+                self.lastFallbackReason = nil;
+                return gpuSession;
+            }
+            if (gpuErr.localizedDescription.length > 0) {
+                [reasons addObject:gpuErr.localizedDescription];
+            }
         }
-        // Fallback seamlessly to optimized CPU if CoreML EP rejects any model operator on iOS 15
+        self.lastFallbackReason = reasons.firstObject ?: @"CoreML EP unavailable";
     }
 
-    return [self createSessionInternal:modelPath enableCoreML:NO error:error];
+    return [self createSessionInternal:modelPath coreMLMode:0 error:error];
 }
 
 - (void)releaseSession:(OrtSession *)session {
