@@ -234,7 +234,7 @@ static bool runSpleeterSession(const OrtApi *api,
 
             if (progressBlock) {
                 float p = 0.08f + 0.90f * ((float)chunkIdx / (float)totalChunks);
-                progressBlock(p, [NSString stringWithFormat:@"Spleeter: segment %d / %d", chunkIdx + 1, totalChunks]);
+                progressBlock(p, [NSString stringWithFormat:@"Spleeter [%@]: segment %d / %d", ort.lastBackendName ?: @"CPU", chunkIdx + 1, totalChunks]);
             }
 
             if (!runSpleeterSession(api, vocalSession, memInfo, allocator, inputMag, vocalMag, error) ||

@@ -2,6 +2,7 @@
 #import "ModelManagerViewController.h"
 #import "../Models/ModelManager.h"
 #import "../Engines/StemSeparatorEngine.h"
+#import "../Engines/ORTContext.h"
 #import "../Engines/SpleeterEngine.h"
 #import "../Engines/MDXNetEngine.h"
 #import "../Audio/StemMixerPlayer.h"
@@ -16,6 +17,7 @@
 
 // Engine & Separation UI
 @property (nonatomic, strong) UISegmentedControl *engineSegment;
+@property (nonatomic, strong) UISwitch *gpuSwitch;
 @property (nonatomic, strong) UILabel *modelStatusLabel;
 @property (nonatomic, strong) UIButton *separateButton;
 @property (nonatomic, strong) UIProgressView *progressView;
@@ -155,6 +157,21 @@
     self.engineSegment.selectedSegmentIndex = 0;
     [self.engineSegment addTarget:self action:@selector(engineChanged) forControlEvents:UIControlEventValueChanged];
 
+    UILabel *gpuLabel = [[UILabel alloc] init];
+    gpuLabel.text = @"Metal GPU Acceleration (CoreML)";
+    gpuLabel.textColor = [UIColor colorWithWhite:0.85 alpha:1.0];
+    gpuLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+
+    self.gpuSwitch = [[UISwitch alloc] init];
+    self.gpuSwitch.on = [ORTContext sharedContext].useCoreMLGPU;
+    self.gpuSwitch.onTintColor = [UIColor colorWithRed:0.20 green:0.70 blue:0.48 alpha:1.0];
+    [self.gpuSwitch addTarget:self action:@selector(gpuSwitchChanged) forControlEvents:UIControlEventValueChanged];
+
+    UIStackView *gpuRow = [[UIStackView alloc] initWithArrangedSubviews:@[gpuLabel, self.gpuSwitch]];
+    gpuRow.axis = UILayoutConstraintAxisHorizontal;
+    gpuRow.alignment = UIStackViewAlignmentCenter;
+    gpuRow.distribution = UIStackViewDistributionEqualSpacing;
+
     self.modelStatusLabel = [[UILabel alloc] init];
     self.modelStatusLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
     self.modelStatusLabel.numberOfLines = 0;
@@ -176,7 +193,7 @@
     self.statusLabel.font = [UIFont systemFontOfSize:13];
     self.statusLabel.hidden = YES;
 
-    [self embedStack:@[engTitle, self.engineSegment, self.modelStatusLabel, self.separateButton, self.progressView, self.statusLabel]
+    [self embedStack:@[engTitle, self.engineSegment, gpuRow, self.modelStatusLabel, self.separateButton, self.progressView, self.statusLabel]
               inCard:engineCard];
 
     // --- CARD 3: Real-time Mixer & Export ---
@@ -307,6 +324,10 @@
     [self refreshModelBadge];
 }
 
+- (void)gpuSwitchChanged {
+    [ORTContext sharedContext].useCoreMLGPU = self.gpuSwitch.isOn;
+}
+
 - (void)refreshModelBadge {
     StemEngineType type = [self selectedEngineType];
     BOOL ready = [[ModelManager sharedManager] isEngineInstalled:type];
@@ -419,6 +440,7 @@
     self.isSeparating = YES;
     self.cancelSeparation = NO;
     self.engineSegment.enabled = NO;
+    self.gpuSwitch.enabled = NO;
     self.progressView.hidden = NO;
     self.progressView.progress = 0.0f;
     self.statusLabel.hidden = NO;
@@ -446,6 +468,7 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             self.isSeparating = NO;
             self.engineSegment.enabled = YES;
+            self.gpuSwitch.enabled = YES;
             [self.separateButton setTitle:@"Separate Vocal & Music" forState:UIControlStateNormal];
             self.separateButton.backgroundColor = [UIColor colorWithRed:0.18 green:0.70 blue:0.45 alpha:1.0];
 
@@ -460,7 +483,8 @@
             NSError *loadErr = nil;
             if ([self.mixerPlayer loadVocalURL:vocalOut instURL:instOut error:&loadErr]) {
                 NSTimeInterval elapsed = [[NSDate date] timeIntervalSinceDate:startTime];
-                self.statusLabel.text = [NSString stringWithFormat:@"Separated in %.1fs — Ready to mix!", elapsed];
+                NSString *backend = [ORTContext sharedContext].lastBackendName ?: @"CPU";
+                self.statusLabel.text = [NSString stringWithFormat:@"Separated in %.1fs (%@) — Ready to mix!", elapsed, backend];
                 self.mixerCard.alpha = 1.0;
                 self.mixerCard.userInteractionEnabled = YES;
                 self.durationLabel.text = [self formatTime:self.mixerPlayer.duration];

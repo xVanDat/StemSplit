@@ -169,8 +169,9 @@ static bool runMDXSession(const OrtApi *api,
 
     // With center=true, (dim_t - 1) * hop produces exactly dim_t = 256 frames (~5.92 seconds)
     const int chunkSamples = (kMDXDimT - 1) * kMDXHop; // 261,120 samples
-    const int marginSamples = 22050;                   // 0.5s margin on each side
-    const int stepSamples = chunkSamples - 2 * marginSamples; // 217,020 samples (~4.92s)
+    const int marginSamples = 11025;                   // 0.25s margin on each side (~10% fewer chunks)
+    const int stepSamples = chunkSamples - 2 * marginSamples; // 239,070 samples (~5.42s)
+    NSString *backendTag = ort.lastBackendName ?: @"CPU";
 
     int totalChunks = (int)((totalFrames + stepSamples - 1) / stepSamples);
     BOOL success = YES;
@@ -228,7 +229,7 @@ static bool runMDXSession(const OrtApi *api,
 
             if (progressBlock) {
                 float p = 0.08f + 0.90f * ((float)chunkIdx / (float)totalChunks);
-                progressBlock(p, [NSString stringWithFormat:@"MDX-Net: segment %d / %d", chunkIdx + 1, totalChunks]);
+                progressBlock(p, [NSString stringWithFormat:@"MDX-Net [%@]: segment %d / %d", backendTag, chunkIdx + 1, totalChunks]);
             }
 
             if (!runMDXSession(api, session, memInfo, allocator, inputTensor, outputTensor, error)) {
